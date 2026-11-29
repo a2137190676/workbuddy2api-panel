@@ -124,7 +124,7 @@ ghcr.io/haohaomin/workbuddy2api-panel:latest
 |---|---|---|
 | POST | `/v1/images/generations` | 文生图 |
 | POST | `/v1/images/edits` | 改图 / 图生图；`image` 可传公网 URL、`data:` URL 或 multipart 文件 |
-| POST | `/v1/videos` | 提交视频任务（OpenAI Videos 资源的路径，等价于下一行）。缺省 `wait=true`：阻塞到出片后回 200；`wait=false`：秒回 `task_id` |
+| POST | `/v1/videos` | 提交视频任务（OpenAI Videos 资源的路径，等价于下一行）。缺省秒回 `task_id`（异步，客户端自己轮询）；`wait=true` 才阻塞到出片后回 200 |
 | POST | `/v1/videos/generations` | 同上 |
 | GET | `/v1/videos/{task_id}` | 查任务（`queued` / `in_progress` / `completed` / `failed`） |
 | GET | `/v1/videos/{task_id}/content` | 取成品字节（流式转发签名直链，不落盘；任务没出片回 409） |
@@ -162,12 +162,17 @@ curl -s http://127.0.0.1:7863/v1/videos/generations \
   -d '{"prompt":"一杯热咖啡，热气缓缓上升","seconds":4,"wait":false}'
 # → {"id":"1312831544-WandVideo-…","object":"video","task_id":"…","status":"queued", …}
 
-# 查（阻塞到出片；不用 wait 参数时 POST 就是阻塞语义）
+# 查（GET 不阻塞：立刻回当前状态；status=completed 时 data[].url 就是成品）
 curl -s http://127.0.0.1:7863/v1/videos/1312831544-WandVideo-… \
   -H "Authorization: Bearer $WB2API_KEY"
+
+# 需要同步等待时显式指定，并给足请求预算
+curl -s http://127.0.0.1:7863/v1/videos/generations \
+  -H "Authorization: Bearer $WB2API_KEY" -H 'Content-Type: application/json' \
+  -d '{"prompt":"一杯热咖啡，热气缓缓上升","seconds":4,"wait":true,"timeout_seconds":900}'
 ```
 
-请求参数：`prompt`（必填）、`model`、`seconds`（实测 4-15）、`resolution`、`aspect_ratio`（`16:9` / `9:16` / `1:1`）、`negative_prompt`、`enable_audio`（默认 `true`）、`watermark`（默认 `true`）、`image`（图生视频，公网/签名 URL）、`last_image`（尾帧）、`reference_images` / `reference_videos` / `reference_audios`（参考素材，`["url", …]` 或上游原形 `[{"image_url": …}]` 都收，网关补成上游的对象数组）、`wait`（缺省 `true`）、`timeout_seconds`（缺省 900，封顶 1800）。除 `wait` / `timeout_seconds` 与三个 `reference_*` 的形状转换外，都原样交给上游。
+请求参数：`prompt`（必填）、`model`、`seconds`（实测 4-15）、`resolution`、`aspect_ratio`（`16:9` / `9:16` / `1:1`）、`negative_prompt`、`enable_audio`（默认 `true`）、`watermark`（默认 `true`）、`image`（图生视频，公网/签名 URL）、`last_image`（尾帧）、`reference_images` / `reference_videos` / `reference_audios`（参考素材，`["url", …]` 或上游原形 `[{"image_url": …}]` 都收，网关补成上游的对象数组）、`wait`（缺省 `false`，异步秒回 `task_id`；`true` 才同步等到出片）、`timeout_seconds`（同步等待上限，配合 `wait:true` 生效：缺省 900，封顶 1800）。除 `wait` / `timeout_seconds` 与三个 `reference_*` 的形状转换外，都原样交给上游。
 
 回执（出片后）：
 
@@ -194,7 +199,11 @@ curl -s http://127.0.0.1:7863/v1/videos/1312831544-WandVideo-… \
 - **上游 `usage` 只回一次**：第一次查到 `completed` 时回，之后重复查询没有 `usage`（kling 连 `size` 都不回）。网关在任务台账里缓存这次用量，重复查询照样能拿到 `credit` / `size` / `seconds`。
 - **计费只记一次**：提交不扣钱，出片完成那一刻按 `usage.credit` 记一次（任务台账里的「已记账」标记 + 同步/异步两条路径共用同一把锁），重复查询、并发查询都不会重复记账。
 - **任务是账号级可见**：上游任务只对提交它的账号可见，账号结构里没有数字租户 id 可以反推，所以网关自己维护「task → 账号」台账；**台账在进程内存里**，重启后查询会退化成逐个账号试、命中即收养（此时若上游不再回 `usage`，这次查询就不带积分明细，但也不会重复扣费）。
-- **kling 慢一个量级**：MCP 默认 `wait=true`，客户端超时要给到 15 分钟以上；只想拿任务号就传 `wait=false`。
+- **kling 慢一个量级**：REST 视频提交缺省异步，客户端拿到 `task_id` 后轮询；需要同步时显式 `wait=true`。MCP 的 `generate_video` 仍默认阻塞，显式 `wait=false` 才秒回任务号。
+
+### 生 3D（异步任务，默认关闭）
+
+打开 `features.three_d_enabled` 后可用 `/v1/3d/generations`、`/v1/3d/tasks` 和 MCP 的 `generate_3d` / `get_3d_task`。网关默认用提交账号的 OAuth access token 调官方 `/v2/api-keys` 自动签发短时 `ck_t_` 云凭证，也可用 `features.three_d_temp_tokens` 按账号（或 `"*"`）手工覆盖；静态 `ck_` / `pt_` 账号无法自动签发。关闭时返回 `403 three_d_disabled`，无凭证时返回 `503 three_d_credential_missing`。任务台账驻留内存，重启后查询会有限探测并可能缺少之前的用量明细。
 
 ### MCP 端点（`POST /mcp`）
 
@@ -279,11 +288,19 @@ curl -s http://127.0.0.1:7863/v1/images/strip-watermark   -H "Authorization: Bea
 | --- | --- |
 | `/v1/search`、`/v1/fetch` | 联网检索与网页正文抓取；检索可用 `deep:true` 请求带引用的综述。 |
 | `/v1/tools/search`、`/v1/tools/fetch` | DeepSeek 兼容别名，不依赖客户端 User-Agent。`need_content`、`ori_question`、`localization` 当前被忽略；需要检索正文时使用 `deep:true`。 |
-| `/v1/embeddings` | OpenAI 兼容嵌入，使用 `model:"bge-m3"`；此模型不在对话模型目录中。`features.embeddings_enabled` 默认关闭；单条输入过大时返回 `400 input_too_large`，不换号、不处罚账号。 |
+| `/v1/embeddings` | OpenAI 兼容嵌入，使用 `model:"bge-m3"`；此模型不在对话模型目录中。`features.embeddings_enabled` 默认关闭；单条输入过大时返回 `400 input_too_large`，请求体超过 8 MiB 时返回 `413 payload_too_large`，两者都不换号、不处罚账号。 |
 | `/v1/audio/speech` | 语音合成，JSON 传入 `input`。输出支持 `wav`（默认）或 `pcm`，24kHz 单声道；省略 `voice` 使用 `f191_female_cn_tts2.5_flash`，不支持 OpenAI 的 `alloy` 等音色。`features.tts_enabled` 默认关闭。 |
 | `/v1/audio/transcriptions` | 语音识别，multipart 上传 `file` 或 `audio`，音频不超过 3MB，使用 WAV/WebM 等带容器头的格式。`response_format` 支持 `json`（默认）和 `text`。`features.asr_enabled` 默认关闭。 |
 
 嵌入和语音开关在面板配置中保存后热生效；关闭时端点返回 403。语音不在 `/v1/models` 目录中；上游已报告跑通 TTS→ASR 闭环，实际可用性仍取决于账号与服务端。
+
+## 入站安全与模型限流
+
+`security.ip_blacklist` 接受一条一个 IP 或 CIDR，面板保存后热生效。命中请求在鉴权和请求日志之前返回 `403 ip_blocked`，不选号、不处罚账号；`/healthz` 与 `/panel/` 保留用于探活和管理。反代部署只有在网关与 Caddy/Docker 处于同机或同私网时才会信任 `X-Forwarded-For` 首段，否则按 TCP 对端地址判断。
+
+打开模型限流映射后，面板的「模型限流映射」页会按域、模型和账号显示 token/积分窗口额度，支持自定义命中动作（暂停或沿降级链改用其他模型）、预览和导出。策略保存在 `model_limits.json`，与 `state_file` 同目录；限流是网关本地策略，命中后重复请求同一模型仍会失败，直到窗口滚动或管理员调整策略。
+
+账号行的「不可续期」标记表示 refresh token 已被上游判死，当前 access token 过期后无法自动恢复；重新登录该账号可清除标记。模型规则页还会显示账号余额、积分到期分布和凭证倒计时，便于在选号前处理临期或不可续期账号。
 
 ## 登录代理与续写设置
 
