@@ -300,6 +300,8 @@ curl -s http://127.0.0.1:7863/v1/images/strip-watermark   -H "Authorization: Bea
 
 打开模型限流映射后，面板的「模型限流映射」页会按域、模型和账号显示 token/积分窗口额度，支持自定义命中动作（暂停或沿降级链改用其他模型）、预览和导出。策略保存在 `model_limits.json`，与 `state_file` 同目录；限流是网关本地策略，命中后重复请求同一模型仍会失败，直到窗口滚动或管理员调整策略。
 
+可选的 `pool.model_quota_skip_percent` 会读取上游流式末帧的 `usage.quota`，在免费或促销模型的 24 小时窗口已用百分比达到阈值时，提前把该账号与模型停车到 `reset_at`，避免先撞一次 6004。默认值 `0` 关闭；启用后面板「模型锁」可见，窗口到期自动恢复。全池都停车时返回 `429 insufficient_quota` 并带 `gateway_hint: model_quota_window`。百分比为整数粒度，阈值以下仍可能接近耗尽；配置了 `shared_models` 时只停车当前模型。
+
 账号行的「不可续期」标记表示 refresh token 已被上游判死，当前 access token 过期后无法自动恢复；重新登录该账号可清除标记。模型规则页还会显示账号余额、积分到期分布和凭证倒计时，便于在选号前处理临期或不可续期账号。
 
 ## 登录代理与续写设置
