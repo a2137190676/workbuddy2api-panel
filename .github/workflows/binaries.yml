@@ -102,9 +102,11 @@ jobs:
             bin=wb2api
             [ "$os_name" = windows ] && bin=wb2api.exe
             for arch in amd64 arm64; do
+              ldflags="-s -w -X main.appVersion=${VERSION}"
+              # Windows 托盘应用使用 GUI 子系统，避免双击时弹出控制台。
+              if [ "$os_name" = windows ]; then ldflags="$ldflags -H=windowsgui"; fi
               CGO_ENABLED=0 GOOS="$os_name" GOARCH="$arch" \
-                go build -trimpath -ldflags="-s -w -X main.appVersion=${VERSION}" \
-                -o "$bin" ./cmd/server
+                go build -trimpath -ldflags="$ldflags" -o "$bin" ./cmd/server
               pack "$os_name" "$arch" "$bin"
             done
           done
@@ -206,6 +208,11 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test Windows desktop logs and data paths
+        run: go test ./cmd/server -run 'Test(WindowsManagedConfig|WindowsPortableConfig|DailyLogWriter)'
       - name: Download Windows binaries
         uses: actions/download-artifact@v4
         with:

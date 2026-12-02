@@ -76,6 +76,8 @@ chmod +x ./wb2api
 
 首次运行会生成 `config.json` 和随机 `api_key`。打开 `http://127.0.0.1:7863/panel/`，使用该密钥登录并添加账号。也可以显式指定配置文件：`wb2api.exe -config D:\WorkBuddy2API\config.json`。Windows 安装版不需要管理员权限即可更新用户目录中的程序。
 
+Windows 版启动后常驻系统托盘，可打开面板、查看积分摘要或退出。发布包使用 GUI 子系统，双击不弹出控制台；启动日志保存在 `%LOCALAPPDATA%\WorkBuddy2API\wb2api-日期.log`，保留最近 7 天。`WB2A_NO_BROWSER=1` 关闭启动时自动打开浏览器，托盘手动打开仍可用；`WB2A_CONSOLE=1` 可保留自行构建控制台版的控制台输出。账号、配置和数据继续使用本仓原有路径。
+
 ### Windows 常驻运行
 
 如需开机启动和异常退出后重启，可用 NSSM / WinSW 管理服务，或使用 Windows 任务计划程序。程序本身没有内置 Windows 服务安装命令。
@@ -300,7 +302,11 @@ curl -s http://127.0.0.1:7863/v1/images/strip-watermark   -H "Authorization: Bea
 
 打开模型限流映射后，面板的「模型限流映射」页会按域、模型和账号显示 token/积分窗口额度，支持自定义命中动作（暂停或沿降级链改用其他模型）、预览和导出。策略保存在 `model_limits.json`，与 `state_file` 同目录；限流是网关本地策略，命中后重复请求同一模型仍会失败，直到窗口滚动或管理员调整策略。
 
-可选的 `pool.model_quota_skip_percent` 会读取上游流式末帧的 `usage.quota`，在免费或促销模型的 24 小时窗口已用百分比达到阈值时，提前把该账号与模型停车到 `reset_at`，避免先撞一次 6004。默认值 `0` 关闭；启用后面板「模型锁」可见，窗口到期自动恢复。全池都停车时返回 `429 insufficient_quota` 并带 `gateway_hint: model_quota_window`。百分比为整数粒度，阈值以下仍可能接近耗尽；配置了 `shared_models` 时只停车当前模型。
+可选的 `pool.model_quota_skip_percent` 会读取上游流式末帧的 `usage.quota`，在免费或促销模型的 24 小时窗口已用百分比达到阈值时，提前把该账号与模型停车到 `reset_at`，避免先撞一次 6004。默认值 `0` 关闭；启用后面板「模型锁」可见，窗口到期自动恢复。全池都停车时返回 `429 insufficient_quota` 并带 `gateway_hint: model_quota_window`。百分比为整数粒度，阈值以下仍可能接近耗尽；上游返回非空 `shared_models` 时只停车当前模型。
+
+模型限流页支持「全局生效 / 仅观察」切换，分别展示本地额度、全满兜底和上游 6004 策略；账号级 token 配额会在选号前过滤，并可配置 `limit_order` 选择先换号或先换模型。模型规则还支持最低积分线。加权选号会参考成功请求的首字节延迟，让持续较慢的账号降低权重。
+
+面板和 `/v1/models` 会列出上游声明的付费变体，并通过 `paid_variant_of` 标明对应的免费模型；付费变体不进入自动/预设降级链，需要客户端明确选择。
 
 账号行的「不可续期」标记表示 refresh token 已被上游判死，当前 access token 过期后无法自动恢复；重新登录该账号可清除标记。模型规则页还会显示账号余额、积分到期分布和凭证倒计时，便于在选号前处理临期或不可续期账号。
 
